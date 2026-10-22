@@ -1,6 +1,7 @@
 """QHack 2026, Group 2, Problem 2: Keep your Own Score (100 pts).
 
-STATUS: DRAFT. Not solved yet. The code below is the starter code as given.
+STATUS: SOLVED. Both public test cases pass locally, plus all 64 possible
+words checked against qp.expval.
 
 Challenge statement
 ===================
@@ -193,14 +194,71 @@ def measure_pauli_word(word, angles):
     #     "I" -> "none"     "Z" -> "none"     "X" -> "H"     "Y" -> "SH"
     # Hint: A dictionary is the tidiest way to write a fixed lookup like this one.
 
-    basis = None
+    # The machine can only ask "is this qubit 0 or 1?", which is a Z
+    # measurement. To measure X or Y, we first turn the qubit so that X (or Y)
+    # lines up with Z, and then do the usual 0-or-1 measurement.
+    #   - "I": this wire is not part of the word, so do nothing.
+    #   - "Z": already what the machine measures, so do nothing.
+    #   - "X": a Hadamard swaps the X and Z directions (H X H = Z).
+    #   - "Y": S-dagger turns Y into X, then a Hadamard turns X into Z.
+    letter_to_basis = {"I": "none", "Z": "none", "X": "H", "Y": "SH"}
+
+    # Look up each of the 3 letters, in wire order (wire 0, 1, 2).
+    # Example: "XYI" -> ["H", "SH", "none"].
+    basis = [letter_to_basis[letter] for letter in word]
+
     # --- Step 2: run one circuit and read the eight probabilities ------------
 
-    probabilities = None
+    # The rules require this exact device.
+    dev = qp.device("default.qubit", wires=3)
+
+    @qp.qnode(dev)
+    def circuit():
+        # First, build the state we want to study. The grader checks that
+        # prepare(angles) comes first, before any basis-change gate.
+        prepare(angles)
+
+        # Then apply each wire's basis change, using the list from step 1.
+        # "none" adds no gate at all (the grader rejects extra gates there).
+        for wire, change in enumerate(basis):
+            if change == "H":
+                qp.Hadamard(wires=wire)
+            elif change == "SH":
+                # Order matters: S-dagger first, then the Hadamard.
+                qp.adjoint(qp.S(wires=wire))
+                qp.Hadamard(wires=wire)
+
+        # The only measurement allowed: the chances of all 8 outcomes
+        # 000, 001, ..., 111, with wire 0 as the leftmost bit.
+        return qp.probs(wires=[0, 1, 2])
+
+    # Run the circuit once. This gives a list of 8 probabilities.
+    probabilities = circuit()
+
     # --- Step 3: work out the sign of each of the eight outcomes -------------
-    signs = None
+
+    # Only wires with a letter other than "I" count toward the parity.
+    # Note: Z wires DO count, even though they got no gate in step 2.
+    # Example: "ZIZ" -> [0, 2].
+    carried = [wire for wire, letter in enumerate(word) if letter != "I"]
+
+    # For each outcome b (0 to 7), read the bit on each counted wire.
+    # (b >> (2 - wire)) & 1 picks out the bit for that wire, because wire 0
+    # is the leftmost of the 3 bits. Example: b = 5 is 101, so wire 0 -> 1,
+    # wire 1 -> 0, wire 2 -> 1.
+    # Each 1 flips the sign, so the sign is -1 to the power of the number of
+    # 1s: an even count gives +1, an odd count gives -1.
+    signs = [
+        (-1) ** sum((b >> (2 - wire)) & 1 for wire in carried)
+        for b in range(8)
+    ]
+
     # --- Step 4: combine them into the expectation value ---------------------
-    value = None
+
+    # The average value of the word is: for each outcome, its chance times its
+    # sign, all added up. float(...) turns the result into a plain number.
+    value = float(sum(p * s for p, s in zip(probabilities, signs)))
+
     return basis, signs, value
 
 

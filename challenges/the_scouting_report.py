@@ -1,6 +1,7 @@
 """QHack 2026, Group 2, Problem 3: The Scouting Report (100 pts).
 
-STATUS: DRAFT. Not solved yet. The code below is the starter code as given.
+STATUS: SOLVED. Both public test cases pass locally, plus extra checks
+against qp.density_matrix on larger registers.
 
 Challenge statement
 ===================
@@ -125,14 +126,54 @@ def bloch_and_purity(prep, num_wires, target_wire):
     # Step 1: build one QNode per observable you need. How many do you need?
     # Put your code here #
 
+    # We need 3 observables: X, Y and Z on the target wire. Each one gives one
+    # part of the Bloch vector (r_x = <X>, r_y = <Y>, r_z = <Z>). Together,
+    # these 3 numbers describe the qubit's state completely.
+    #
+    # The 3 circuits are the same except for the observable, so a small
+    # helper builds them. Each call makes a new QNode that:
+    #   1. runs the black-box preparation prep() on all wires, and
+    #   2. measures the average value (expval) of ONE Pauli on target_wire.
+    # Only qp.expval is used, as the rules require. Every QNode runs on the
+    # `dev` made above, so the grader can see the measurements.
+    def make_qnode(pauli):
+        @qp.qnode(dev)
+        def circuit():
+            prep()
+            # Measure only the wire we were asked about. The other wires
+            # are simply not measured, which is how we "ignore" them.
+            return qp.expval(pauli(wires=target_wire))
+
+        return circuit
+
+    measure_x = make_qnode(qp.PauliX)
+    measure_y = make_qnode(qp.PauliY)
+    measure_z = make_qnode(qp.PauliZ)
+
     # Step 2: execute them and collect the Bloch components r_x, r_y and r_z of
     #         `target_wire`, which is an argument and not a fixed wire.
     # Put your code here #
 
+    # Run each circuit once. float(...) turns each result into a plain number.
+    r_x = float(measure_x())
+    r_y = float(measure_y())
+    r_z = float(measure_z())
+
     # Step 3: turn the Bloch vector into a purity.
     # Put your code here #
 
+    # Purity = (1 + r_x^2 + r_y^2 + r_z^2) / 2.
+    # - Bloch vector of length 1 (a pure state): purity = 1.
+    # - Bloch vector of length 0 (completely mixed, like half of a Bell
+    #   pair): purity = 1/2.
+    # A purity below 1 tells us the target wire is entangled with the
+    # wires we did not measure.
+    purity = (1 + r_x**2 + r_y**2 + r_z**2) / 2
+
     # Step 4: return the Bloch vector components and purity
+
+    # The grader expects a list of 3 floats, then the purity as a float.
+    return [r_x, r_y, r_z], float(purity)
 
 
 # These functions are responsible for testing the solution.

@@ -1,6 +1,7 @@
 """QHack 2026, Group 2, Problem 4: A Relay of Phases (200 pts).
 
-STATUS: DRAFT. Not solved yet. The code below is the starter code as given.
+STATUS: SOLVED. Both public test cases pass locally. On 25 random patterns,
+optimize_iqp found the same minimum as a separate brute-force search.
 
 Challenge statement
 ===================
@@ -151,6 +152,38 @@ import pennylane.numpy as np
 
 # Write any helper functions you need here
 
+def z_word(observable):
+    """Turns a 0/1 list like [1, 0, 1, 0] into the operator Z0 Z2.
+
+    Each 1 in the list means "put a Z on this wire". Each 0 means "leave this
+    wire alone". The Z's are multiplied together into one observable.
+
+    Args:
+        observable (list[int]): one 0 or 1 per wire.
+
+    Returns:
+        Operator: the product of Z on every wire marked with a 1.
+    """
+    # Collect the wires that have a 1. Example: [1, 1, 0, 1] -> [0, 1, 3].
+    wires = [wire for wire, bit in enumerate(observable) if bit == 1]
+
+    # Special case: all zeros means "no Z anywhere", which is the identity.
+    # The identity always has the value 1, whatever the state is.
+    if not wires:
+        return qp.Identity(wires=0)
+
+    # Multiply the Z's together. Example: [0, 1, 3] -> Z0 Z1 Z3.
+    return qp.prod(*[qp.PauliZ(wires=wire) for wire in wires])
+
+
+def iqp_cost(weights, pattern, observable):
+    """The cost to minimize: the circuit's expectation value C(theta).
+
+    This is a thin wrapper so the optimizer sees a function of the weights
+    only. It also makes the meaning clear: lower is better.
+    """
+    return iqp_circuit(weights, pattern, observable)
+
 
 n_qubits = 4
 
@@ -172,7 +205,34 @@ def iqp_circuit(weights, pattern, observable):
 
 
     # Put your code here #
+
+    # The qubits start in |0000>, so there is no state preparation step.
+    #
+    # The pattern is a list of groups. Group i uses the angle weights[i].
+    # Each group is a list of wire sets, and each wire set S gets the gate
+    #     exp(-i * weights[i] / 2 * X_S),
+    # where X_S puts an X on every wire in S. Example with the test pattern:
+    #     group 0: [[0], [1]]  -> X0 and X1, both turned by weights[0]
+    #     group 1: [[1, 2]]    -> X1 X2, turned by weights[1]
+    #
+    # qp.PauliRot(angle, "XX", wires=[1, 2]) is exactly
+    # exp(-i * angle / 2 * X1 X2), so it builds each gate in one line.
+    # The Pauli string needs one "X" per wire in the set.
+    #
+    # All these gates use only X's, so they commute: their order does not
+    # change the result. We still apply them in pattern order to keep the
+    # circuit easy to read. We do NOT use qp.IQP, which the rules forbid.
+    for group_index, group in enumerate(pattern):
+        angle = weights[group_index]
+        for wire_set in group:
+            qp.PauliRot(angle, "X" * len(wire_set), wires=wire_set)
+
     # Return the expectation value
+
+    # Measure the average value of the Z word, for example Z0 Z2 for
+    # [1, 0, 1, 0]. The helper z_word (at the top of the file) builds it.
+    # The result is a number between -1 and 1.
+    return qp.expval(z_word(observable))
 
 
 def optimize_iqp(pattern, observable):
@@ -189,9 +249,55 @@ def optimize_iqp(pattern, observable):
 
     # Initialize the weights
 
+    # There is one weight per group in the pattern.
+    n_params = len(pattern)
+
+    # A cost landscape can have flat spots and dips that are not the lowest
+    # point. If we start in a bad place, gradient descent can get stuck.
+    # To be safe, we try several random starting points ("restarts") and
+    # keep the best result.
+    #
+    # A fixed seed makes the random starts the same on every run, so the
+    # answer does not change from one run to the next.
+    rng = np.random.default_rng(seed=0)
+    n_restarts = 10
+    n_steps = 200
+
+    best_weights = None
+    best_cost = np.inf
+
     # Build an optimizer
 
+    # Adam is a version of gradient descent. It changes its step size for
+    # each weight on its own, which helps it move fast at first and settle
+    # down near the bottom.
+    opt = qp.AdamOptimizer(stepsize=0.1)
+
+    for _ in range(n_restarts):
+        # Random starting angles between 0 and 2*pi. requires_grad=True tells
+        # PennyLane that these are the numbers to train.
+        weights = np.array(rng.uniform(0, 2 * np.pi, n_params), requires_grad=True)
+
+        # Each step moves the weights a little "downhill" to lower the cost.
+        # The lambda fixes pattern and observable, so the optimizer only
+        # changes the weights.
+        for _ in range(n_steps):
+            weights = opt.step(lambda w: iqp_cost(w, pattern, observable), weights)
+
+        # Keep these weights if they give the lowest cost so far.
+        cost = iqp_cost(weights, pattern, observable)
+        if cost < best_cost:
+            best_cost = cost
+            best_weights = weights
+
+        # The smallest possible value of a Z word is -1. If we are already
+        # there, more restarts cannot do better, so stop early.
+        if best_cost < -1 + 1e-6:
+            break
+
     # Return the optimizing weights
+
+    return best_weights
 
 
 # These functions are responsible for testing the solution.

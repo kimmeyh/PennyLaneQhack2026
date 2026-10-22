@@ -1,6 +1,6 @@
 """QHack 2026, Group 2, Problem 1: Quantum Kernel (QSVM).
 
-STATUS: DRAFT. Not solved yet. The code below is the starter code as given.
+STATUS: SOLVED. Both public test cases pass locally.
 
 Challenge statement
 ===================
@@ -16,6 +16,12 @@ simpler to distinguish between classes or generate predictions.
 One of the most well-known kernel methods is the support vector machine (SVM),
 a supervised binary classifier that aims to determine the hyperplane that most
 effectively divides data in two groups.
+
+    [Figure: images/building_quantum_kernel/embedding_nonlinear_classification.png]
+    Left: pink points sit inside a circle and blue points sit outside it, so
+    no straight line can split them. Middle: the feature map phi(x) moves the
+    points into a new space. Right: in the new space, a straight boundary
+    (with normal vector w) splits pink from blue.
 
 Cool! So far, so good, but where does the quantum part come into play? Let's
 start with some math!
@@ -112,8 +118,17 @@ test cases. The check uses a 1e-4 relative error tolerance.
                        [0.89085434, 0.81902278]]
 
 Note: the statement does not say which embedding S(x) to use. The expected
-outputs above fix it, so the first step is to find the embedding that
-reproduces them.
+outputs above fix it. Testing showed that qp.AngleEmbedding (one rotation per
+feature, one feature per qubit) reproduces them exactly. Amplitude embedding
+and IQP embedding do not.
+
+Solution summary
+----------------
+- quantum_kernel: embed x1, then undo the embedding of x2. If x1 and x2 are
+  the same, every qubit returns to |0000>. The chance of measuring |0000> is
+  exactly the kernel |<phi(x2)|phi(x1)>|^2.
+- kernel_matrix: call quantum_kernel for every pair (one row per point in
+  X1, one column per point in X2).
 """
 import json
 import pennylane as qp
@@ -135,6 +150,39 @@ def quantum_kernel(x1,x2):
 
     # Put your code here #
 
+    # --- The idea: "embed, then un-embed" ------------------------------------
+    # The kernel is |<phi(x2)|phi(x1)>|^2, which measures how much the two
+    # quantum states overlap. 1 means "the same state". 0 means "nothing alike".
+    #
+    # We cannot read an overlap directly, but there is a simple trick:
+    #   1. Start in |0000> and apply S(x1). The qubits are now in |phi(x1)>.
+    #   2. Apply the reverse (adjoint) of S(x2). This "undoes" the embedding
+    #      of x2.
+    #   3. Measure the chance of getting |0000> back.
+    # If x1 and x2 are the same, step 2 exactly undoes step 1, and we get
+    # |0000> every time (kernel = 1). The more x1 and x2 differ, the less
+    # likely we are to land back on |0000>. The math says this chance is
+    # exactly |<phi(x2)|phi(x1)>|^2, the kernel we want.
+
+    # Step 1: the embedding S(x1).
+    # AngleEmbedding turns each of the 4 numbers into a rotation angle on its
+    # own qubit: feature 0 rotates qubit 0, feature 1 rotates qubit 1, and so
+    # on. (The default rotation is RX.) We picked this embedding because it
+    # is the one that reproduces the expected outputs in the test cases.
+    qp.AngleEmbedding(x1, wires=range(4))
+
+    # Step 2: the reverse of S(x2).
+    # qp.adjoint(...) builds the "undo" version of an operation. For a
+    # rotation, that is just the same rotation with the opposite angle.
+    qp.adjoint(qp.AngleEmbedding)(x2, wires=range(4))
+
+    # Step 3: the chance of measuring |0000>.
+    # A Projector onto the bit string [0, 0, 0, 0] has expectation value equal
+    # to the probability of that outcome. Using expval (instead of qp.probs,
+    # which gives all 16 probabilities) makes the QNode return one number:
+    # the kernel value itself.
+    return qp.expval(qp.Projector([0, 0, 0, 0], wires=range(4)))
+
 
 def kernel_matrix(X1,X2):
     """
@@ -149,6 +197,20 @@ def kernel_matrix(X1,X2):
 
 
     # Put your code here #
+
+    # The kernel matrix is a table of kernel values:
+    #   - one row for each point in X1,
+    #   - one column for each point in X2,
+    #   - the entry in row i, column j is quantum_kernel(X1[i], X2[j]).
+    #
+    # Example: if X1 has 3 points and X2 has 2 points, the matrix is 3 x 2.
+    # When X1 and X2 are the same list (like the first test case), the
+    # diagonal entries compare each point with itself, so they are all 1.
+    #
+    # The inner list builds one row (all of X2 against one x1). The outer
+    # list stacks the rows. np.array turns the list of lists into a matrix,
+    # which the grader needs because it calls .tolist() on the result.
+    return np.array([[quantum_kernel(x1, x2) for x2 in X2] for x1 in X1])
 
 
 # These functions are responsible for testing the solution
