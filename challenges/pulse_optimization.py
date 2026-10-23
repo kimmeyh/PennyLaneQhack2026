@@ -1,6 +1,6 @@
 """QHack 2026, Group 3, Problem 9: Pulse Optimization (400 pts).
 
-STATUS: DRAFT. Not solved yet. The starter code below is unchanged.
+STATUS: SOLVED. Both public test cases pass locally.
 
 Challenge statement
 ===================
@@ -84,16 +84,29 @@ Notes
   "params = [param.tolist() ...]" and "return params" are indented inside
   the "for i in range(20)" loop. So the function returns after the first
   gradient step, not after 20 steps. This code is outside the "Put your code
-  here" sections. The expected outputs may have been made with this same
-  code, so they may be one-step answers, not fully optimized ones. This is
-  not checked yet.
-- The math is not clear about time. "exp(-i H(t) t)" with t = 2 reads like a
-  fixed Hamiltonian, but qp.evolve on a ParametrizedHamiltonian integrates
-  H(t) from a start time to an end time. Which one the grader means must be
-  found from the expected outputs.
+  here" sections, so it is left alone.
+- CONFIRMED: the expected outputs are exactly this one-step answer. For small
+  angles, one step from p = 0 with gamma = 0.1 gives
+      p1 = 0.1 * (16/3) * psi0 * psi1,   p0 = p2 = 0.
+  For [0.7071, 0.7071] this is 0.26667, and for [0.1178, 0.9930] it is
+  0.062368. Both match. They are NOT the best parameters (the best p1 for
+  |+> is 3 pi / 32 = 0.2945), so "fixing" the loop would fail the grader.
+- ORGANIZER REPLY (10/23/2026): we reported the indent bug. The organizers
+  said several teams had already submitted and that a correct solution still
+  passes, so they will not change the challenge or tests during QHack 2026.
+  They plan to fix it later. Keep the starter loop as it is.
+- CONFIRMED: time means "evolve from t = 0 to t = 2". The 16/3 above comes
+  from the integral of t^2 from 0 to 2 (8/3), times 2. A fixed H(2) held for
+  time 2 would give 16 instead of 16/3 and does not match.
 - The second test case is labeled "sample_output" in the statement, but the
   code uses it as a normal expected output.
 - This file uses jax, which is installed (jax 0.12.0).
+
+Solution summary
+----------------
+- hamiltonian: 3 coefficient functions p*t, p*t**2, p*t**3 times X, Y, Z.
+- circuit: one qp.evolve(hamiltonian())(params, t=t), then qp.state().
+- cost: minus qp.math.fidelity_statevector(circuit(params), target).
 """
 import jax
 import jax.numpy as jnp
@@ -127,6 +140,31 @@ def hamiltonian():
 
     # Put your code here #
 
+    # H(t) = p0 t X + p1 t^2 Y + p2 t^3 Z.
+    # Each term is (a number that changes with time) x (a Pauli operator).
+    # PennyLane describes a changing number with a function f(p, t):
+    #   p is the knob (the parameter we tune), t is the time.
+    # These functions are called many times while PennyLane solves the
+    # evolution, and jax must be able to take their gradient, so they use
+    # only plain arithmetic.
+    def x_coefficient(p, time):
+        return p * time          # p0 * t
+
+    def y_coefficient(p, time):
+        return p * time ** 2     # p1 * t^2
+
+    def z_coefficient(p, time):
+        return p * time ** 3     # p2 * t^3
+
+    # "function * operator" makes a time-dependent term. Adding the 3 terms
+    # gives a ParametrizedHamiltonian. Its parameters are given later, in
+    # the same order as the terms: [p0, p1, p2].
+    return (
+        x_coefficient * qp.PauliX(0)
+        + y_coefficient * qp.PauliY(0)
+        + z_coefficient * qp.PauliZ(0)
+    )
+
 
 @qp.qnode(dev)
 def circuit(params):
@@ -141,6 +179,16 @@ def circuit(params):
 
 
     # Put your code here #
+
+    # The one and only operation: let the qubit evolve under H(t).
+    # The qubit starts in |0> by default, so no other gate is needed.
+    # t=t means "from time 0 to time t", with t = 2 set at the top of the
+    # file. PennyLane solves the time-dependent Schrodinger equation over
+    # that window for us.
+    qp.evolve(hamiltonian())(params, t=t)
+
+    # The full state of the qubit after the evolution.
+    return qp.state()
 
 
 def optimal_parameters(state):
@@ -164,6 +212,14 @@ def optimal_parameters(state):
 
 
         # Put your code here #
+
+        # Fidelity measures how close 2 states are: 1 means the same state,
+        # 0 means as different as possible. We want it as high as possible,
+        # so the cost is MINUS the fidelity (the optimizer makes the cost
+        # as low as possible).
+        evolved = circuit(params)
+        target = target_state(state)
+        return -qp.math.fidelity_statevector(evolved, target)
 
 
     def update(gamma, params):

@@ -1,6 +1,7 @@
 """QHack 2026, Group 3, Problem 3: Same Kit, Different Number (100 pts).
 
-STATUS: DRAFT. Not solved yet. The starter code below is unchanged.
+STATUS: SOLVED. Both public test cases pass locally. 40 random cases (20 same
+gate with a random phase, 20 different gates) also pass.
 
 Challenge statement
 ===================
@@ -121,6 +122,13 @@ Notes
   each controlled on the measured wire with 1 target. It replays the circuit
   and checks that p_one matches. When same_gate is True, it also checks
   p_one = sin^2(alpha/2).
+
+Solution summary
+----------------
+- M = V U^dagger. same_gate is True when M is (within 1e-6) a phase times I.
+- alpha = np.angle(M[0,0]) folded into [0, 2 pi) with % (2 pi).
+- Circuit: H on the control, controlled-M on the target, H on the control,
+  then qp.probs on the control. p_one is the second probability.
 """
 import json
 import pennylane as qp
@@ -150,6 +158,59 @@ def same_gate_and_phase(u_matrix, v_matrix):
     alpha = 0.0
     p_one = 0.0
     # Put your code here #
+
+    # --- Step 1: M = V U^dagger -------------------------------------------
+    # U^dagger "undoes" U. So if V is just U times a phase e^{i alpha},
+    # then M = e^{i alpha} U U^dagger = e^{i alpha} I: a phase times the
+    # identity. If V is a different gate, M is something else.
+    # .conj().T is the "dagger": flip the matrix and take complex conjugates.
+    m_matrix = v_matrix @ u_matrix.conj().T
+
+    # --- Step 2: is M a phase times I? If so, read off alpha --------------
+    # M = e^{i alpha} I means: both off-diagonal entries are 0, and both
+    # diagonal entries are the same number e^{i alpha}. We compare with a
+    # small tolerance (1e-6), because computer arithmetic and rounded inputs
+    # add tiny errors.
+    leading = m_matrix[0, 0]
+    same_gate = bool(np.allclose(m_matrix, leading * np.eye(2), atol=1e-6))
+
+    if same_gate:
+        # np.angle gives the phase in (-pi, pi]. The task wants [0, 2*pi),
+        # so we "fold" it: % (2*pi) adds 2*pi to negative angles and leaves
+        # the others alone. Example: -pi/2 becomes 3*pi/2.
+        alpha = float(np.angle(leading) % (2 * np.pi))
+        # A tiny negative rounding error, like -1e-17, would fold to almost
+        # 2*pi. That is the same phase as 0, so report it as 0.
+        if np.isclose(alpha, 2 * np.pi, atol=1e-12):
+            alpha = 0.0
+    else:
+        alpha = 0.0  # the task asks for 0.0 when the gates differ
+
+    # --- Step 3: the phase kickback circuit -------------------------------
+    # Wire 0 is the control, wire 1 is the target. Both start in |0>.
+    # We must use the "dev" made above, because the grader watches it: it
+    # wants exactly 1 run, with qp.probs on the control wire only.
+    @qp.qnode(dev)
+    def kickback():
+        # H puts the control in |+> = (|0> + |1>)/sqrt(2).
+        qp.Hadamard(wires=0)
+        # Apply M to the target only in the |1> branch of the control.
+        # If M = e^{i alpha} I, the target does not change, but the |1>
+        # branch picks up the phase e^{i alpha}. That phase now belongs
+        # to the control: it was "kicked back".
+        qp.ctrl(qp.QubitUnitary(m_matrix, wires=1), control=0)
+        # A second H turns the phase into a change in the odds:
+        # P(1) = sin^2(alpha / 2) when M is a phase times I.
+        qp.Hadamard(wires=0)
+        # The chances of reading 0 and 1 on the control wire.
+        return qp.probs(wires=0)
+
+    # Run the circuit once. Index 1 is the chance of measuring 1.
+    probabilities = kickback()
+    p_one = float(probabilities[1])
+
+    # Return plain Python values, as the task asks.
+    return same_gate, alpha, p_one
 
 
 # These functions are responsible for testing the solution.

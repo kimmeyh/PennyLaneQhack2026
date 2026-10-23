@@ -1,6 +1,7 @@
 """QHack 2026, Group 3, Problem 7: Implementing POVMs (400 pts).
 
-STATUS: DRAFT. Not solved yet. The starter code below is unchanged.
+STATUS: SOLVED. Both public test cases pass locally. About 150 random valid
+(alpha, beta) pairs also pass, including checks with complex input states.
 
 Challenge statement
 ===================
@@ -122,12 +123,79 @@ Notes
 - The povm_circuit docstring says the state goes "in the first wire", but the
   vector [s0, s1, 0, 0] puts wire 0 in |0> and the state on wire 1. This
   matches "wire 0 is auxiliary, wire 1 is the system".
+- Not every (alpha, beta) gives a valid POVM. E_2 = I - E_0 - E_1 must have
+  no negative eigenvalues. For example, alpha = beta = 1 is not valid. The
+  hidden tests should only use valid pairs.
+
+Solution summary
+----------------
+- Naimark dilation: U has A = sqrt(alpha)|0><1| + sqrt(beta)|1><-| as its
+  top-left 2x2 block, so p00 and p01 are exactly the E_0 and E_1
+  probabilities. The other blocks (the Halmos dilation) make U unitary.
+- The circuit is one qp.QubitUnitary(U, wires=[0, 1]).
 """
 import json
 import pennylane as qp
 import pennylane.numpy as np
 
 # Write any helper functions you need here
+
+def psd_sqrt(matrix):
+    """The square root of a positive semi-definite matrix.
+
+    A matrix like this can be written as V diag(lambdas) V^dagger, with all
+    lambdas >= 0. Its square root is V diag(sqrt(lambdas)) V^dagger: the same
+    V, with the square root of each number on the diagonal.
+    """
+    lambdas, vectors = np.linalg.eigh(matrix)
+    # Rounding can make a true 0 come out as -1e-17. Clip it to 0 so the
+    # square root does not fail.
+    lambdas = np.clip(lambdas, 0, None)
+    return vectors @ np.diag(np.sqrt(lambdas)) @ vectors.conj().T
+
+
+def povm_unitary(alpha, beta):
+    """The 4x4 unitary U that turns the 3-outcome POVM into a normal measurement.
+
+    Wire 0 is the auxiliary qubit (it starts in |0>). Wire 1 is the system.
+
+    The idea (Naimark's theorem, in plain words): put a 2x2 matrix A in the
+    top-left corner of U. Then the part of the output with the auxiliary
+    qubit in |0> is A|psi>. We choose
+
+        A = sqrt(alpha) |0><1| + sqrt(beta) |1><-|
+
+    so that
+        amplitude of |00> = sqrt(alpha) <1|psi>  ->  p00 = alpha |<1|psi>|^2
+        amplitude of |01> = sqrt(beta)  <-|psi>  ->  p01 = beta  |<-|psi>|^2
+    which are exactly <psi|E_0|psi> and <psi|E_1|psi>. Everything else ends
+    up with the auxiliary qubit in |1>, so p10 + p11 is the rest, which is
+    <psi|E_2|psi>.
+
+    A is not unitary, so we fill the other 3 corners to make the whole 4x4
+    matrix unitary. A standard recipe (the "Halmos dilation") does this:
+
+        U = [[ A,                     -sqrt(I - A A^dagger) ],
+             [ sqrt(I - A^dagger A),   A^dagger              ]]
+
+    This works whenever E_0 + E_1 <= I, which is what makes E_2 a valid
+    POVM element.
+    """
+    ket_1 = np.array([0.0, 1.0])
+    ket_minus = np.array([1.0, -1.0]) / np.sqrt(2)
+    ket_0 = np.array([1.0, 0.0])
+
+    # A = sqrt(alpha)|0><1| + sqrt(beta)|1><-|. np.outer(a, b) is |a><b|
+    # (our vectors are real, so no complex conjugate is needed).
+    a = np.sqrt(alpha) * np.outer(ket_0, ket_1) + np.sqrt(beta) * np.outer(ket_1, ket_minus)
+
+    identity = np.eye(2)
+    top_right = -psd_sqrt(identity - a @ a.conj().T)
+    bottom_left = psd_sqrt(identity - a.conj().T @ a)
+
+    # np.block glues the 4 corners into one 4x4 matrix. The top half is
+    # "auxiliary qubit = 0", because wire 0 is the most significant bit.
+    return np.block([[a, top_right], [bottom_left, a.conj().T]])
 
 
 def implement_POVM(alpha,beta):
@@ -143,6 +211,12 @@ def implement_POVM(alpha,beta):
 
 
     # Your gates here
+
+    # The whole protocol is one two-qubit gate: the unitary U built in
+    # povm_unitary (see the helper above for why it works). Wire 0 is the
+    # auxiliary qubit and wire 1 is the system, in that order, so the
+    # matrix rows line up with the basis states |00>, |01>, |10>, |11>.
+    qp.QubitUnitary(povm_unitary(alpha, beta), wires=[0, 1])
 
     # No need to return anything. We will check whether your circuit returns the correct probabilities
 

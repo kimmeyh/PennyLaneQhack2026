@@ -164,6 +164,41 @@ def affordable_precision(t_gate_seconds, budget_seconds, max_estimation_wires=40
     best = None
     # Put your code here #
 
+    # Step 1: the settings for every estimate.
+    # Every rotation must be built from T gates. The more precise we want
+    # each rotation, the more T gates it takes. ResourceConfig is where we
+    # tell the estimator how precise (here 1e-6).
+    config = qre.ResourceConfig()
+    config.set_single_qubit_rot_precision(ROTATION_PRECISION)
+
+    # Steps 2 and 3: try m = 1, 2, 3, ... and stop at the first m that
+    # does not fit. The T-count only grows as m grows, so once one size is
+    # too slow, every bigger size is too slow too.
+    for m in range(1, max_estimation_wires + 1):
+        # Describe phase estimation with m estimation wires on a generic
+        # 2-qubit unitary. Nothing is simulated: the estimator only counts
+        # gates, which is why it is fast even for big circuits.
+        qpe = qre.QPE(qre.QubitUnitary(num_wires=2), num_estimation_wires=m)
+
+        # Count the gates after breaking everything down into GATE_SET.
+        # We call qre.estimate here (not a formula), as the rules require.
+        resources = qre.estimate(qpe, gate_set=GATE_SET, config=config)
+        t_count = int(resources.gate_counts.get("T", 0))
+
+        # Time = number of T gates x time per T gate.
+        runtime = t_count * t_gate_seconds
+        if runtime > budget_seconds:
+            # Too slow. The last size that fit (saved in "best") is the
+            # answer, so stop searching.
+            break
+
+        # This size fits. Save it, then try one more wire.
+        # 2.0 ** -m is the phase resolution: each extra wire halves it.
+        # int() and float() give plain Python numbers for the grader.
+        best = (int(m), float(2.0 ** -m), int(t_count))
+
+    return best
+
 
 # These functions are responsible for testing the solution.
 #

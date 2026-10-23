@@ -1,6 +1,6 @@
 """QHack 2026, Group 3, Problem 5: Personal Best (Silver) (200 pts).
 
-STATUS: DRAFT. Not solved yet. The starter code below is unchanged.
+STATUS: SOLVED. Both public test cases pass locally (grade Silver).
 
 Challenge statement
 ===================
@@ -181,6 +181,18 @@ Notes
   code is the same except for the required grade in test_cases and 2 words in
   a comment ("charged" in place of "counted"). A higher grade also passes a
   lower version, so one Gold solution can be submitted to all 3.
+Solution summary
+----------------
+- Method: split u_mat with the cosine-sine decomposition until it is a list
+  of 2**n - 1 "uniformly controlled" one-qubit gates. Build each one with
+  only an RZ layer and an RY layer, and push the rest (a diagonal) into the
+  next gate. Build the last leftover diagonal at the end.
+- Rotation count: exactly 4**n - 1 (15, 63, 255, 1023). One rotation holds
+  one real number, and a unitary has 4**n - 1 of them (plus a free global
+  phase), so no rotation-only circuit can use fewer.
+- Result on both public seeds: grade Silver, savings 0.0%, 12.5%, 18.2%,
+  21.0% by size, max error about 1e-14, no auxiliary wires, about 2.5 s per
+  test case.
 """
 import json
 import pennylane as qp
@@ -471,6 +483,197 @@ def submission_circ(u_mat):
 
 
     # Put your code here #
+
+    # ===================================================================
+    # THE PLAN IN ONE PARAGRAPH
+    # ===================================================================
+    # Every gate below costs 0 except RY and RZ (44 each). So the goal is
+    # to use as few rotations as possible. An n-qubit unitary has 4**n
+    # real numbers in it (one of them is the global phase, which is free
+    # with qp.GlobalPhase). One rotation can carry only one real number,
+    # so no circuit can do better than 4**n - 1 rotations. This solution
+    # reaches exactly 4**n - 1:
+    #
+    #     n = 2: 15 rotations   (baseline 15,   saving  0.0%)
+    #     n = 3: 63 rotations   (baseline 72,   saving 12.5%)
+    #     n = 4: 255 rotations  (baseline 312,  saving 18.3%)
+    #     n = 5: 1023 rotations (baseline 1296, saving 21.1%)
+    #
+    # How it works, in 3 steps:
+    #   1. Split u_mat again and again with the cosine-sine decomposition
+    #      (cs_decomposition, given in the template). In the end, u_mat
+    #      becomes a list of "uniformly controlled one-qubit gates": on one
+    #      target wire, a 2x2 gate that depends on the state of all the
+    #      other wires.
+    #   2. Build each of those gates with only 2 layers of rotations
+    #      (an RZ layer and an RY layer). A full 2x2 gate needs a third RZ
+    #      layer and a phase. We do NOT build those. They form a diagonal
+    #      matrix, and we pass ("push") that diagonal to the next gate,
+    #      which simply absorbs it into its own 2x2 blocks. This is where
+    #      the saving comes from: no rotation is wasted.
+    #   3. After the last gate, one diagonal is left over. We build it at
+    #      the end with 2**n - 1 rotations and one free GlobalPhase.
+    #
+    # Count: there are 2**n - 1 gates in step 1, each costing 2 layers of
+    # 2**(n-1) rotations. That is (2**n - 1) * 2**n. Step 3 adds 2**n - 1.
+    # Total: (2**n - 1) * (2**n + 1) = 4**n - 1.
+    #
+    # Wire convention (same as PennyLane): wire 0 is the most significant
+    # bit of a basis-state index. No auxiliary wires are used, so the cost
+    # is never doubled.
+
+    u_mat = np.array(u_mat, dtype=complex, requires_grad=False)
+    n = int(round(np.log2(len(u_mat))))
+
+    # -------------------------------------------------------------------
+    # Small helper: the 2x2 matrices of RY and RZ, in PennyLane's form.
+    # -------------------------------------------------------------------
+    def ry_matrix(angle):
+        c, s = np.cos(angle / 2), np.sin(angle / 2)
+        return np.array([[c, -s], [s, c]], dtype=complex)
+
+    def rz_matrix(angle):
+        return np.array([[np.exp(-0.5j * angle), 0], [0, np.exp(0.5j * angle)]])
+
+    # -------------------------------------------------------------------
+    # Step 1: cut u_mat into uniformly controlled one-qubit gates.
+    # -------------------------------------------------------------------
+    # A "uniformly controlled" gate is a list of blocks. Block number c is
+    # the gate to use when the control wires are in basis state c.
+    #
+    # split(blocks, k) takes a uniformly controlled gate whose controls are
+    # wires 0..k-1 and whose blocks act on wires k..n-1. It returns a list
+    # of (target_wire, blocks_2x2) in TIME ORDER (first item runs first).
+    # In each item, the controls are all the other wires, in wire order.
+    def split(blocks, k):
+        if k == n - 1:
+            # Only one target wire is left (wire n-1). Each block is a
+            # 2x2 gate already, and the controls are wires 0..n-2. Done.
+            return [(n - 1, blocks)]
+
+        half = blocks.shape[1] // 2
+        left, right, cs_blocks = [], [], []
+        for block in blocks:
+            # The cosine-sine decomposition, with wire k as the "top" wire:
+            #   block = [l_0 (+) l_1] @ CS(theta) @ [r_0 (+) r_1]
+            # "(+)" means block-diagonal: l_0 is used when wire k is 0,
+            # l_1 when wire k is 1.
+            l_0, l_1, theta, r_0, r_1 = cs_decomposition(block)
+            # The right part runs first. It is a uniformly controlled gate
+            # with one more control (wire k), acting on wires k+1..n-1.
+            right += [r_0, r_1]
+            left += [l_0, l_1]
+            # CS(theta) = [[C, -S], [S, C]] turns wire k by RY(2*theta_i),
+            # where i is the state of wires k+1..n-1. So it is a uniformly
+            # controlled RY on wire k.
+            cs_blocks += [ry_matrix(2 * angle) for angle in theta]
+
+        # Order of the CS blocks: control state = (wires 0..k-1, then wires
+        # k+1..n-1), most significant first. That is the order we built.
+        cs_gate = (k, np.array(cs_blocks))
+        return (split(np.array(right), k + 1) + [cs_gate]
+                + split(np.array(left), k + 1))
+
+    gates = split(u_mat[None, :, :], 0)
+
+    # -------------------------------------------------------------------
+    # Uniformly controlled rotation, built from plain rotations and CNOTs.
+    # -------------------------------------------------------------------
+    # uc_rotation(gate, angles, controls, target) applies gate(angles[c])
+    # to the target wire when the controls are in state c. It uses exactly
+    # len(angles) rotations (the CNOTs are free).
+    #
+    # The trick: a CNOT flips the target, and flipping both sides of an
+    # RY or RZ turns its angle into minus that angle (X R(a) X = R(-a)).
+    # So, with the first control wire c0:
+    #     R(b), then CNOT(c0 -> target), then R(a), then CNOT again
+    # gives R(a + b) when c0 = 0, and R(b - a) when c0 = 1.
+    # We pick b = (theta_0 + theta_1)/2 and a = (theta_0 - theta_1)/2 to
+    # hit both angles, and repeat the same idea for the other controls.
+    def uc_rotation(gate, angles, controls, target):
+        if not controls:
+            gate(float(angles[0]), wires=target)
+            return
+        half = len(angles) // 2
+        theta_0, theta_1 = angles[:half], angles[half:]  # c0 = 0, c0 = 1
+        uc_rotation(gate, (theta_0 + theta_1) / 2, controls[1:], target)
+        qp.CNOT(wires=[controls[0], target])
+        uc_rotation(gate, (theta_0 - theta_1) / 2, controls[1:], target)
+        qp.CNOT(wires=[controls[0], target])
+
+    # -------------------------------------------------------------------
+    # Moving a diagonal between "list of 2**n phases" and "pairs per gate".
+    # -------------------------------------------------------------------
+    # A diagonal matrix is stored as its 2**n phases (angles). For a gate on
+    # target wire t, we need them as pairs: (phase with t = 0, phase with
+    # t = 1) for every state of the other wires, in wire order.
+    def phases_to_pairs(phases, t):
+        tensor = phases.reshape((2,) * n)
+        return np.moveaxis(tensor, t, -1).reshape(-1, 2)
+
+    def pairs_to_phases(pairs, t):
+        tensor = pairs.reshape((2,) * (n - 1) + (2,))
+        return np.moveaxis(tensor, -1, t).reshape(-1)
+
+    # -------------------------------------------------------------------
+    # Step 2: build each gate with 2 rotation layers, pushing the rest on.
+    # -------------------------------------------------------------------
+    # "carry" is the diagonal that is still owed. It starts as nothing
+    # (all phases 0). Because it acts BEFORE the next gate, the next gate
+    # can absorb it: block @ diag(e^{i*p0}, e^{i*p1}) is still a 2x2 block.
+    carry = np.zeros(2 ** n)
+    for target, blocks in gates:
+        controls = [w for w in range(n) if w != target]
+        pairs = phases_to_pairs(carry, target)
+
+        rz_angles, ry_angles, new_pairs = [], [], []
+        for block, (p_0, p_1) in zip(blocks, pairs):
+            # Absorb the owed diagonal into this block.
+            u = block @ np.diag([np.exp(1j * p_0), np.exp(1j * p_1)])
+
+            # Write u = (diagonal) @ RY(beta) @ RZ(gamma).
+            # Any 2x2 unitary can be written this way (it is the usual
+            # Z-Y-Z form, with the last Z and the phase kept as a
+            # diagonal). |u[0,0]| = cos(beta/2) and |u[1,0]| = sin(beta/2).
+            beta = 2 * np.arctan2(abs(u[1, 0]), abs(u[0, 0]))
+            # gamma lines up the phases inside each row. In row 1,
+            # u[1,0] and u[1,1] must have phases that differ by gamma, so
+            # gamma = angle(u[1,1]) - angle(u[1,0]). When an entry is
+            # (almost) 0, any gamma works, because the diagonal takes up
+            # the slack, so we use 0.
+            if abs(u[1, 0]) > 1e-12 and abs(u[1, 1]) > 1e-12:
+                gamma = np.angle(u[1, 1]) - np.angle(u[1, 0])
+            else:
+                gamma = 0.0
+            # The part we do not build: diag = u @ (RY(beta) RZ(gamma))^-1.
+            # It is diagonal (up to rounding), so keep its 2 phases.
+            rest = u @ (ry_matrix(beta) @ rz_matrix(gamma)).conj().T
+            rz_angles.append(gamma)
+            ry_angles.append(beta)
+            new_pairs.append([np.angle(rest[0, 0]), np.angle(rest[1, 1])])
+
+        # Build RZ first (it acts first), then RY. 2 * 2**(n-1) rotations.
+        uc_rotation(qp.RZ, np.array(rz_angles), controls, target)
+        uc_rotation(qp.RY, np.array(ry_angles), controls, target)
+        # The leftover diagonal is now owed to the next gate.
+        carry = pairs_to_phases(np.array(new_pairs), target)
+
+    # -------------------------------------------------------------------
+    # Step 3: build the last leftover diagonal (2**n - 1 rotations).
+    # -------------------------------------------------------------------
+    # Peel off one wire at a time, starting from the last one. For each
+    # state of the wires before it:
+    #     diag(e^{i*p0}, e^{i*p1}) = e^{i*(p0+p1)/2} * RZ(p1 - p0)
+    # The RZ part is a uniformly controlled RZ. The e^{i*(p0+p1)/2} part is
+    # a diagonal on one wire fewer, so we repeat. At the end only one
+    # number is left: the global phase, which costs nothing.
+    phases = carry
+    for target in range(n - 1, -1, -1):
+        pairs = phases.reshape(-1, 2)  # last remaining wire is "target"
+        uc_rotation(qp.RZ, pairs[:, 1] - pairs[:, 0], list(range(target)), target)
+        phases = pairs.mean(axis=1)
+    # qp.GlobalPhase(phi) multiplies by e^{-i*phi}, so pass minus the phase.
+    qp.GlobalPhase(-float(phases[0]), wires=0)
 
 
 # These functions are responsible for testing the solution.

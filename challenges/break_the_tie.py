@@ -1,6 +1,8 @@
 """QHack 2026, Group 3, Problem 4: Break the Tie (200 pts).
 
-STATUS: DRAFT. Not solved yet. The starter code below is unchanged.
+STATUS: SOLVED. Both public test cases pass locally. 31 random cases
+(m = 1 to 4, n = 4 to 8, a above and below 0.5) matched the hand formula
+k = round(2**n theta) to within 1e-9.
 
 Challenge statement
 ===================
@@ -272,7 +274,19 @@ Notes
   circuit figure. No figure was included with this problem, so it may be
   missing from the statement.
 - The starter code places the 5 steps as comments in estimate_mean. The
-  answer goes between "m = ..." and "return None".
+  answer goes between "m = ..." and "return None". The placeholder
+  "return None" was changed to "return estimate" (the comment after it is
+  kept), because the function must return the answer.
+
+Solution summary
+----------------
+- Divide values by f_max. Run qp.QuantumMonteCarlo with target_wires =
+  range(m + 1) and n estimation wires after them, and read qp.probs.
+- The tallest bin k and its mirror (2**n - k) % 2**n give the candidates a
+  and 1 - a, from a = (1 - cos(pi k / 2**n)) / 2.
+- Tie-breaker: qp.StatePrep(sqrt(p)) on the data wires, then one
+  multi-controlled RY per outcome on the objective wire. Pr[1] is a.
+- Report f_max times the candidate closest to that direct a.
 """
 import json
 import pennylane as qp
@@ -334,17 +348,97 @@ def estimate_mean(probabilities, values, n):
 
     # --- Step 1: rescale the quantity into [0, 1] ----------------------------
 
+    # An amplitude can never be more than 1, so we divide every value by
+    # the largest one. Now every scaled value f_tilde[i] is between 0 and 1.
+    f_max = float(np.max(values))
+    if f_max == 0.0:
+        # Every value is 0, so the average is 0. (This also avoids a
+        # divide-by-zero below.)
+        return 0.0
+    f_tilde = values / f_max
+
+    # qp.QuantumMonteCarlo wants the function as a Python callable that
+    # takes an outcome number i and returns its scaled value.
+    def scaled_value(i):
+        return float(f_tilde[i])
+
+    # Wire layout (the same numbers are used in both circuits):
+    #   wires 0 .. m-1      the data wires (they hold the outcome i),
+    #   wire  m             the objective wire (it holds sqrt(f_tilde[i])),
+    #   wires m+1 .. m+n    the estimation wires (they hold the phase).
+    target_wires = list(range(m + 1))
+    estimation_wires = list(range(m + 1, m + 1 + n))
+
     # --- Step 2: run the amplitude estimation --------------------------------
+
+    def estimation_circuit():
+        # This one template does all of quantum Monte Carlo: it loads the
+        # distribution, rotates the objective wire, builds the Grover-like
+        # operator Q, and runs phase estimation on it.
+        qp.QuantumMonteCarlo(
+            probabilities,
+            scaled_value,
+            target_wires=target_wires,
+            estimation_wires=estimation_wires,
+        )
+        # The chance of every bin k = 0 .. 2**n - 1 on the estimation wires.
+        return qp.probs(wires=estimation_wires)
+
+    readout = run_circuit(m + 1 + n, estimation_circuit)
 
     # --- Step 3: turn the readout into the two candidates --------------------
 
+    # The readout has 2 peaks of equal height, at bin k and at its mirror
+    # bin 2**n - k. np.argmax finds one of them (the first one it meets).
+    # The "% n_bins" keeps the mirror of bin 0 at bin 0 (a = 0 case).
+    n_bins = 2 ** n
+    k = int(np.argmax(readout))
+    k_mirror = (n_bins - k) % n_bins
+
+    # Each bin is a phase theta = k / 2**n, and a = (1 - cos(pi*theta)) / 2.
+    # The 2 bins give the 2 candidates: a and 1 - a. Both fit the readout
+    # equally well, so the estimation alone cannot choose.
+    def amplitude_from_bin(bin_number):
+        theta = bin_number / n_bins
+        return float((1 - np.cos(np.pi * theta)) / 2)
+
+    candidates = [amplitude_from_bin(k), amplitude_from_bin(k_mirror)]
+
     # --- Step 4: build the tie-breaker circuit  --------------------------
+
+    # Same encoding, built by hand, with no estimation wires. Measuring
+    # the objective wire gives a directly. It is less precise in real life
+    # (it needs many shots), but it only has to tell a from 1 - a.
+    def tie_breaker_circuit():
+        # Load the distribution: amplitude sqrt(p_i) on outcome |i>.
+        # (Squared amplitudes are the probabilities.)
+        qp.StatePrep(np.sqrt(probabilities), wires=range(m))
+        # For each outcome i, rotate the objective wire by the angle that
+        # puts amplitude sqrt(f_tilde[i]) on |1>, but only when the data
+        # wires hold exactly i. control_values spells i in binary
+        # (wire 0 is the most significant bit).
+        for i in range(2 ** m):
+            bits = [int(b) for b in format(i, f"0{m}b")]
+            qp.ctrl(
+                qp.RY(rotation_angle(f_tilde[i]), wires=m),
+                control=range(m),
+                control_values=bits,
+            )
+        # The chance of 0 and 1 on the objective wire. Pr[1] is a.
+        return qp.probs(wires=m)
+
+    a_direct = run_circuit(m + 1, tie_breaker_circuit)[1]
 
     # --- Step 5: break the tie -----------------------------------------------
 
+    # Keep the candidate that is closer to the direct value of a. We report
+    # the ESTIMATED candidate (not a_direct), times f_max to undo Step 1.
+    best = min(candidates, key=lambda candidate: abs(candidate - a_direct))
+    estimate = f_max * best
 
 
-    return None # return the estimate mean
+
+    return estimate # return the estimate mean
 
 
 # These functions are responsible for testing the solution.

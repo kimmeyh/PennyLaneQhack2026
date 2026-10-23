@@ -1,6 +1,6 @@
 """QHack 2026, Group 3, Problem 1: My First Quantum Neural Network (100 pts).
 
-STATUS: DRAFT. Not solved yet. The starter code below is unchanged.
+STATUS: SOLVED. Both public test cases pass locally.
 
 Challenge statement
 ===================
@@ -77,14 +77,26 @@ Notes
 -----
 - The 2 figures were pasted into the chat. They are saved in
   challenges/images/my_first_qnn/.
-- The starter line "dev = # Define your device" is not valid Python, so this
-  file does not run until that line is filled in.
+- The starter line "dev = qp.device("default.qubit", wires=1)  # Define your device
+# One qubit is all this model needs. "default.qubit" is PennyLane's exact
+# simulator, so it gives the exact expectation value (no random sampling)." is not valid Python. Filling
+  it in is part of the task, so the solution replaces only the placeholder
+  comment with a device.
+
+Solution summary
+----------------
+- dev: a 1-qubit default.qubit simulator.
+- encoding_circuit: RX(x) on wire 0.
+- training_circuit: RZ(theta_1), RY(theta_2), RZ(theta_3) on wire 0.
+- quantum_neural_network: encoding, then training, then return <Z>.
 """
 import json
 import pennylane as qp
 import pennylane.numpy as np
 
-dev = # Define your device
+dev = qp.device("default.qubit", wires=1)  # Define your device
+# One qubit is all this model needs. "default.qubit" is PennyLane's exact
+# simulator, so it gives the exact expectation value (no random sampling).
 
 
 def training_circuit(theta_vec):
@@ -100,6 +112,17 @@ def training_circuit(theta_vec):
 
     # Put your code here #
 
+    # A(theta) is 3 rotations in a row on the one qubit (top of the figure):
+    #   RZ(theta_1) turns the qubit around the Z axis,
+    #   RY(theta_2) turns it around the Y axis,
+    #   RZ(theta_3) turns it around the Z axis again.
+    # Any single-qubit gate can be built from a Z-Y-Z turn like this, so these
+    # 3 angles let the model learn any rotation it needs.
+    # The order matters: the first gate listed is the first gate applied.
+    qp.RZ(theta_vec[0], wires=0)
+    qp.RY(theta_vec[1], wires=0)
+    qp.RZ(theta_vec[2], wires=0)
+
 
 def encoding_circuit(x):
     """
@@ -112,6 +135,11 @@ def encoding_circuit(x):
 
 
     # Put your code here #
+
+    # S(x) "encodes" the data: it turns the number x into a quantum state.
+    # It does this with one RX gate, using x as the turning angle around the
+    # X axis (bottom of the figure).
+    qp.RX(x, wires=0)
 
 
 @qp.qnode(dev)
@@ -131,7 +159,16 @@ def quantum_neural_network(x, theta_vec):
 
     # Put your code here #
 
+    # One layer of the model, in the order shown in the figure:
+    # first load the data with S(x), then apply the trainable part A(theta).
+    encoding_circuit(x)
+    training_circuit(theta_vec)
+
     # Return the expectation value
+
+    # <Z> is the average result of measuring Z: +1 for |0> and -1 for |1>.
+    # So the answer is a number between -1 and 1.
+    return qp.expval(qp.PauliZ(0))
 
 
 # These functions are responsible for testing the solution
