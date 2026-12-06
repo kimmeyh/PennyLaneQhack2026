@@ -22,3 +22,6 @@ Thumbs.db
 
 # Local secrets
 .env
+
+# Claude Code local files (worktrees, local settings)
+.claude/
