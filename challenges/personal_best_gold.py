@@ -1,3 +1,7 @@
+# Hobbyist practice work on a PennyLane QHack 2026 challenge. Not an official
+# entry, never judged, and may contain errors. See README.md for the notice.
+# Challenge text and starter code belong to the QHack organizers. My code: MIT.
+
 """QHack 2026, Group 3, Problem 8: Personal Best (Gold) (400 pts).
 
 STATUS: NOT SOLVED. The code below reaches Silver (21.0%), not Gold (60%).

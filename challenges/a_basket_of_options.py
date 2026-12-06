@@ -1,3 +1,7 @@
+# Hobbyist practice work on a PennyLane QHack 2026 challenge. Not an official
+# entry, never judged, and may contain errors. See README.md for the notice.
+# Challenge text and starter code belong to the QHack organizers. My code: MIT.
+
 """QHack 2026, Group 2, Problem 6: A Basket of Options (400 pts).
 
 STATUS: SOLVED. Both public test cases pass locally and match the expected

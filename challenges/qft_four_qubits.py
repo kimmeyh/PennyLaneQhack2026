@@ -1,3 +1,7 @@
+# Hobbyist practice work on a PennyLane QHack 2026 challenge. Not an official
+# entry, never judged, and may contain errors. See README.md for the notice.
+# Challenge text and starter code belong to the QHack organizers. My code: MIT.
+
 import json
 import pennylane as qp
 import pennylane.numpy as np
