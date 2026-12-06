@@ -1,6 +1,9 @@
 [project]
 name = "pennylane-qhack2026"
 version = "0.1.0"
+description = "Hobbyist practice solutions to the PennyLane QHack 2026 coding challenges. Not an official entry; not judged; may contain errors."
+license = "MIT AND CC-BY-4.0"
+license-files = ["LICENSE", "LICENSE-CC-BY-4.0"]
 requires-python = ">=3.12"
 dependencies = [
     "jax>=0.12.0",

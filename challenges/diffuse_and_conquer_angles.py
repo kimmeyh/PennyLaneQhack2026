@@ -1,3 +1,7 @@
+# Hobbyist practice work on a PennyLane QHack 2026 challenge. Not an official
+# entry, never judged, and may contain errors. See README.md for the notice.
+# Challenge text and starter code belong to the QHack organizers. My code: MIT.
+
 """Makes the QSVT angles and the constant C used in diffuse_and_conquer.py.
 
 The solution divides A by a bit more than its largest eigenvalue, so every
